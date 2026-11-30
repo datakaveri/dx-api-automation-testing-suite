@@ -1,0 +1,54 @@
+# Dashboard (view only). Set the image, host and path, then: kubectl -n <namespace> apply -f deploy/k8s-ui.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: ltk-results}
+spec:
+  accessModes: [ReadWriteOnce]   # ReadWriteMany if test Jobs may run on another node than the UI
+  resources: {requests: {storage: 20Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ltk-ui, labels: {app: ltk-ui}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: ltk-ui}}
+  template:
+    metadata: {labels: {app: ltk-ui}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 0, fsGroup: 1000}
+      containers:
+        - name: ui
+          image: ltk:latest
+          env:
+            - {name: LTK_BASE_PATH, value: ""}   # e.g. /loadtest when the Ingress path is /loadtest
+          ports: [{containerPort: 8090}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8090}}
+          livenessProbe: {httpGet: {path: /healthz, port: 8090}, periodSeconds: 30}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          volumeMounts: [{name: results, mountPath: /data/results}]
+      volumes:
+        - {name: results, persistentVolumeClaim: {claimName: ltk-results}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ltk-ui}
+spec:
+  selector: {app: ltk-ui}
+  ports: [{port: 80, targetPort: 8090}]
+---
+# Domain or subdomain: path "/". Subpath: path "/loadtest" AND LTK_BASE_PATH=/loadtest above (no rewrite needed).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ltk-ui
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"     # live dashboard
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+spec:
+  rules:
+    - host: loadtest.example.org
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: ltk-ui, port: {number: 80}}}}

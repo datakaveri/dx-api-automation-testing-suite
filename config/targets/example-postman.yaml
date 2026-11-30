@@ -1,0 +1,30 @@
+# Example: a server defined by a Postman collection + environment (DX dataplane on UAT).
+# Copy this pattern for each of your servers. Disabled: run with  ./ltk run -t example-postman -p smoke
+name: example-postman
+description: "Postman collection example (temporal API on UAT)"
+enabled: false
+tags: [example, postman, uat]
+
+sources:
+  - postman: collections/examples/dataplane-example.postman_collection.json
+    env: collections/examples/dataplane-example.postman_environment.json
+    folders: ["Temporal"]                # the Admin folder is left out
+
+request_overrides:
+  "*limit 50*": {weight: 0.3}            # 30 % as often as the others
+  "*full range*":
+    checks: {json_path: "$[0].observationDateTime", max_ms: 1000}   # extra k6 checks
+
+auth:
+  type: keycloak
+  keycloak: {url: "https://uat.iudx.io/auth", realm: iudx}
+  client_id: angular-client
+  client_secret: ${DATAPLANE_UAT_CLIENT_SECRET:-}
+  # the collection uses {{accessToken}} - the fresh token is available under that name too
+  token_vars: [token, accessToken]
+
+users:
+  file: secrets/dataplane-uat.users.json
+
+traffic: {rate_mode: shared, peak_rps: 3, max_vus: 10}
+slo: {p95_ms: 500, p99_ms: 1500, error_rate: 0.01}

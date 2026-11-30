@@ -1,0 +1,47 @@
+# =============================================================================
+# ltk suite settings - applies to every run. Targets live in config/targets/,
+# test profiles in config/profiles/.
+# =============================================================================
+
+results_dir: results
+
+# Several targets in one command:
+#   parallel   = all selected targets run at the same time, in ONE k6 run (one report)
+#   sequential = one k6 run per target, one after the other (one report each)
+# (override per command with --parallel / --sequential)
+multi_target: parallel
+
+# `ltk suite` = the full test campaign, in this order. A profile listed in
+# stop_on_fail stops the campaign when it fails (no point stressing a broken API).
+suite:
+  profiles: [smoke, load, stress, spike, soak, step, breakpoint]
+  stop_on_fail: [smoke]
+  cooldown: 60s          # pause between profiles so one test does not bleed into the next
+
+# Ask before profiles marked heavy (stress, spike, soak, breakpoint...) unless --yes
+confirm_heavy: true
+
+# Defaults merged under every target (a target's own values win)
+defaults:
+  slo:
+    p95_ms: 500
+    p99_ms: 1500
+    error_rate: 0.01     # 1 %
+  timeout: 30s
+  preflight:
+    enabled: true
+    users: 3             # how many users send a preflight request (deny users always do)
+  traffic:
+    latency_budget_s: 10 # VU pool = peak rps x this (VUs are only workers; open model keeps the rate)
+
+k6:
+  binary: k6
+  web_dashboard: true    # live k6 dashboard at http://localhost:<dashboard_port> during a run,
+  dashboard_port: 5665   #   and saved as k6-dashboard.html in the run folder
+  extra_args: []         # e.g. ["--no-connection-reuse"]
+  env: {}                # extra environment for k6
+
+report:
+  bucket_seconds: 10     # timeline resolution
+  incident_factor: 5     # a 10 s window is a "stall" when p95 > factor x typical p95 (or > SLO)
+  incident_error_rate: 0.2

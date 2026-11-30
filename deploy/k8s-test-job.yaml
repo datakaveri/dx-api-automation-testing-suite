@@ -1,0 +1,34 @@
+# One test run. Edit args, then: kubectl -n <namespace> create -f deploy/k8s-test-job.yaml
+# Secrets once: kubectl -n <namespace> create secret generic ltk-secrets --from-file=.env=secrets/.env \
+#                 --from-file=dataplane-uat.users.json=secrets/dataplane-uat.users.json
+apiVersion: batch/v1
+kind: Job
+metadata: {generateName: ltk-test-, labels: {app: ltk-test}}
+spec:
+  backoffLimit: 0                       # never repeat a load test by itself
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata: {labels: {app: ltk-test}}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120   # time to stop k6 and build the report
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 0, fsGroup: 1000}
+      dnsConfig: {options: [{name: ndots, value: "1"}]}   # resolve public hosts directly, not via search domains
+      # With a ReadWriteOnce volume the Job must land on the UI's node:
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: ltk-ui}}
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: test
+          image: ltk:latest
+          args: ["run", "-t", "dataplane-uat", "-p", "smoke", "--yes", "--quiet"]
+          resources: {requests: {cpu: "1", memory: 1Gi}, limits: {memory: 4Gi}}
+          volumeMounts:
+            - {name: results, mountPath: /data/results}
+            - {name: secrets, mountPath: /data/secrets, readOnly: true}
+      volumes:
+        - {name: results, persistentVolumeClaim: {claimName: ltk-results}}
+        - {name: secrets, secret: {secretName: ltk-secrets, defaultMode: 0440}}

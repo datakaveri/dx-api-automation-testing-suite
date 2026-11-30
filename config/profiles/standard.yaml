@@ -1,0 +1,78 @@
+# =============================================================================
+# Test profiles = the k6 test types. Rates are multiples (x) of each target's peak
+# (traffic.peak_rps, or each user's peak_rps), so one profile works for every server.
+#
+# Each profile uses a builder + params (any param can be changed per run:
+#   ./ltk run -t dataplane-uat -p soak --param minutes=60 --param level=0.5)
+# or lists its own stages:
+#   stages:
+#     - {kind: warmup, x: 0.25, duration: 2m, ramp: true}   # ramp = change linearly
+#     - {kind: hold,   x: 1,    duration: 10m}              # level held
+#     - {steps: [1, 2, 3], ramp: 30s, hold: 3m}              # shortcut: ramp+hold per level
+#     - {kind: hold,   rps: 5,  duration: 1m}               # absolute rps per traffic stream
+# Keys: description, builder, params, stages, model (open|closed), heavy, gate, abort.
+#   model: open   (default) arrival-rate: k6 sends exactly the rate, whatever the latency
+#   model: closed ramping VUs: x = multiples of traffic.peak_vus (users looping)
+#   heavy: true   -> asks before running (unless --yes); tell DevOps before these
+#   abort         -> stop the test early when it is clearly broken (breakpoint)
+# =============================================================================
+
+smoke:
+  description: "Does everything work? 1 rps per traffic stream for 1 min"
+  builder: smoke
+  params: {rps: 1, duration: 1m}
+  gate: true
+
+load:
+  description: "Average load: ramp to peak, hold 10 min (~19 min). Within SLO at expected peak?"
+  builder: load
+  params: {warmup: 2m, warmup_hold: 1m, levels: [0.5], level_hold: 3m, ramp: 1m, hold: 10m, rampdown: 1m}
+
+stress:
+  description: "Above peak in steps (0.5x..6x, 4 min each) + 5 min recovery (~43 min). Where does it break, does it recover?"
+  builder: stress
+  params: {levels: [0.5, 1, 1.5, 2, 3, 4, 6], ramp: 1m, hold: 4m, recovery_level: 0.25, recovery: 5m}
+  heavy: true
+
+spike:
+  description: "Sudden 5x burst for 2 min from a 0.2x baseline, then recovery (~9.5 min)"
+  builder: spike
+  params: {baseline: 0.2, spike: 5, baseline_hold: 2m, rise: 10s, spike_hold: 2m, fall: 10s, recovery: 4m}
+  heavy: true
+
+soak:
+  description: "Endurance: 0.7x peak for a long time. Leaks, slow degradation, periodic problems"
+  builder: soak
+  params: {level: 0.7, minutes: 120}
+  heavy: true
+
+step:
+  description: "Hold each level for N minutes. Does trouble follow a load step (autoscaling)?"
+  builder: step
+  params: {levels: [0.75, 1], minutes: 10, step: 30s}
+
+breakpoint:
+  description: "Keep ramping (0.25x..10x, +0.25x per minute) until it breaks; stops early when broken"
+  builder: breakpoint
+  params: {start: 0.25, end: 10, step: 0.25, step_duration: 1m}
+  heavy: true
+  abort:
+    error_rate: 0.2     # stop when > 20 % of requests fail ...
+    p95_ms: 10000       # ... or p95 is above 10 s
+    delay: 1m           # (not before the first minute)
+
+custom:
+  description: 'Any shape: --param stages="ramp:0.5:60,hold:0.5:300,ramp:1:30,hold:1:600"'
+  builder: custom
+  params: {stages: "ramp:0.5:60,hold:0.5:300,ramp:1:30,hold:1:600"}
+
+# ---- closed-model variant: N looping virtual users instead of a fixed arrival rate ----
+users-load:
+  description: "Closed model: ramp to traffic.peak_vus looping users, hold 10 min"
+  model: closed
+  stages:
+    - {kind: warmup, x: 0.5, duration: 2m, ramp: true}
+    - {kind: hold, x: 0.5, duration: 3m}
+    - {kind: ramp, x: 1, duration: 1m, ramp: true}
+    - {kind: hold, x: 1, duration: 10m}
+    - {kind: rampdown, x: 0, duration: 1m, ramp: true}
