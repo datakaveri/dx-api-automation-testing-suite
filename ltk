@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# ltk - load test kit (k6). Run ./ltk --help
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+export PYTHONPATH="$HERE/src${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m ltk "$@"

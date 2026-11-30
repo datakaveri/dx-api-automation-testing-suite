@@ -1,0 +1,22 @@
+# Curl commands for target dataplane-uat (config/targets/dataplane-uat.yaml).
+# Paste curls exactly as copied from the browser / Postman. Each command starts with "curl".
+# Optional lines before a command:  # name: <name>   # weight: <n>   # expect: 200,201
+# The Authorization header in a pasted curl is replaced by a fresh token for each user
+# (the target's auth: block), so an expired token here does no harm.
+
+# name: temporal-fixed
+# expect: 200
+curl 'https://uat.iudx.io/dataplane/ngsi-ld/v1/temporal/entities?timerel=between&timeAt=2021-03-28T21%3A43%3A44+05%3A30&timeproperty=observationDateTime&endTimeAt=2026-03-29T21%3A43%3A44+05%3A30&offset=0&limit=5&id=3ad5f2e3-44fd-442d-9cd1-4929a67c47d3' \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer <paste-or-leave-token-here>'
+
+# name: entity-v2
+# expect: 200
+curl --location 'https://uat.iudx.io/dataplane/ngsi-ld/v2/entities/3ad5f2e3-44fd-442d-9cd1-4929a67c47d3' \
+  --header 'Authorization: Bearer <paste-or-leave-token-here>'
+
+# name: temporal-pick-error
+# Shared on purpose as an ERROR example: no timerel -> HTTP 400 "Missing required query parameter 'timerel'"
+# expect: 400
+curl --location 'https://uat.iudx.io/dataplane/ngsi-ld/v1/temporal/entities?timeAt=2021-03-28T21%3A43%3A44+05%3A30&endTimeAt=2026-03-29T21%3A43%3A44+05%3A30&pick=child_above_poverty_line%2Cfamilies_above_poverty_line&offset=0&limit=1&id=3ad5f2e3-44fd-442d-9cd1-4929a67c47d3' \
+  --header 'Authorization: Bearer <paste-or-leave-token-here>'

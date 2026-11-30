@@ -1,0 +1,51 @@
+{
+  "info": {"name": "DX Dataplane (example)", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+  "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{accessToken}}", "type": "string"}]},
+  "variable": [{"key": "limit", "value": "5"}],
+  "item": [
+    {
+      "name": "Temporal",
+      "item": [
+        {
+          "name": "Temporal - full range",
+          "event": [{"listen": "test", "script": {"exec": [
+            "pm.test('ok', function () { pm.response.to.have.status(200); });",
+            "var jsonData = pm.response.json();",
+            "pm.environment.set('lastObservation', jsonData[0].observationDateTime);"
+          ]}}],
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Accept", "value": "application/json"}],
+            "url": {
+              "raw": "{{baseUrl}}/dataplane/ngsi-ld/v1/temporal/entities?timerel=between&timeAt={{fromTime}}&timeproperty=observationDateTime&endTimeAt={{toTime}}&offset=0&limit={{limit}}&id={{entityId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["dataplane", "ngsi-ld", "v1", "temporal", "entities"]
+            }
+          }
+        },
+        {
+          "name": "Temporal - limit 50 (disabled param example)",
+          "request": {
+            "method": "GET",
+            "header": [{"key": "Accept", "value": "application/json"}],
+            "url": {
+              "raw": "{{baseUrl}}/dataplane/ngsi-ld/v1/temporal/entities?timerel=between&timeAt={{fromTime}}&timeproperty=observationDateTime&endTimeAt={{toTime}}&offset=0&limit=50&id={{entityId}}&debug=1",
+              "query": [
+                {"key": "timerel", "value": "between"}, {"key": "timeAt", "value": "{{fromTime}}"},
+                {"key": "timeproperty", "value": "observationDateTime"}, {"key": "endTimeAt", "value": "{{toTime}}"},
+                {"key": "offset", "value": "0"}, {"key": "limit", "value": "50"}, {"key": "id", "value": "{{entityId}}"},
+                {"key": "debug", "value": "1", "disabled": true}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin",
+      "item": [
+        {"name": "Delete something", "request": {"method": "DELETE", "url": "{{baseUrl}}/admin/thing/1"}}
+      ]
+    }
+  ]
+}

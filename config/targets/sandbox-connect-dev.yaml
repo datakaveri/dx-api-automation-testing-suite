@@ -1,0 +1,15 @@
+# Sandbox Connect collection of the automation suite, whole flow in order.
+# Values: Postman env + ${VAR} from secrets/.env (see .env.example). Tokens: the collection's own login requests.
+# CAREFUL: contains POST/PUT/PATCH/DELETE requests that write real data on dev. Runs only when named with -t.
+name: sandbox-connect-dev
+description: "Sandbox Connect Postman collection (dev)"
+enabled: false
+tags: [dev, postman]
+sources:
+  - postman: "collections/Sandbox Connect/Sandbox Connect API - Bookings Enabled Notebook APIs.postman_collection.json"
+    env: "collections/Sandbox Connect/Sandbox Connect API - Bookings Enabled - Dev.postman_environment.json"
+mode: sequence
+auth: {type: none}
+preflight: {enabled: false}
+traffic: {rate_mode: shared, peak_rps: 1, max_vus: 1}
+slo: {p95_ms: 500, p99_ms: 1500, error_rate: 0.01}

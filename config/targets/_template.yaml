@@ -1,0 +1,116 @@
+# =============================================================================
+# TEMPLATE - copy to config/targets/<server>.yaml (files starting with "_" are ignored).
+# One file = one server/target. Every key is optional unless marked REQUIRED.
+# Quick way: ./ltk import postman <collection.json> --env <env.json> --name <server>
+#            ./ltk import curl <file-with-curls> --name <server>
+# =============================================================================
+name: my-server                      # REQUIRED-ish (default: file name). Used in reports & CLI (-t)
+description: "What this server is"
+enabled: true                        # false = only runs when named explicitly with -t
+tags: [team-x, uat]                  # select several targets with --tag
+base_url: https://api.example.org    # {{base_url}}; relative URLs ("/v1/x") are prefixed with it
+rebase: false                        # true = point absolute URLs of the collection/curls at base_url
+vars:                                # extra template variables (override Postman env values)
+  tenant: demo
+
+# ---- where requests come from (any number, any mix) -------------------------
+sources:
+  - postman: collections/my-server.postman_collection.json
+    env: collections/my-server.postman_environment.json    # or a list; globals: <file>
+    folders: ["Orders"]              # optional: only these folders (globs ok)
+    requests: ["Get *"]              # optional: only these requests (globs on "folder/name" or name)
+    exclude: ["*Delete*"]            # optional
+  - curl_file: curls/my-server.curl  # one or more curl commands
+  - curl: "curl https://api.example.org/health"
+  - requests:                        # inline requests
+      - name: create-order
+        method: POST
+        url: "/v1/orders"
+        headers: {Content-Type: application/json}
+        body: {item: "{{item}}", qty: "{{qty}}"}
+        weight: 1
+        expect_status: [201]
+        checks: {max_ms: 800, body_contains: "id", json_path: "$.id"}
+        extract: {orderId: "$.id"}   # available as {{orderId}} in later requests (sequence mode)
+
+# Per-request tweaks, matched by request name (or folder) glob
+request_overrides:
+  "*Health*": {weight: 0.1}
+  "Orders/*": {expect_status: [200, 201], slo: {p95_ms: 800}}
+  "*Admin*": {enabled: false}
+
+mode: weighted        # weighted = each iteration picks ONE request by weight
+                      # sequence = each iteration runs ALL requests in order (a user flow)
+stop_on_error: false  # sequence mode: stop the flow at the first unexpected status
+
+# ---- per-iteration generated values -----------------------------------------
+generators:
+  item: {type: choice, values: [apple, pear]}           # or {value: weight} or file: data/items.txt
+  qty: {type: int, min: 1, max: 5}
+  row: {type: csv, file: data/rows.csv, mode: random}  # {{row.colname}}; mode random|sequential|per_vu
+  win: {type: time_window, start: "2024-01-01T00:00:00+05:30", end: now, tz: "+05:30"}  # {{win.start|url}}
+  rid: {type: uuid}
+  ts: {type: now, format: iso, tz: "Z"}                # iso | epoch | epoch_ms
+  n: {type: counter, start: 1}
+# Postman dynamic vars also work: {{$guid}} {{$timestamp}} {{$isoTimestamp}} {{$randomInt}}
+# Filters: {{x|url}} {{x|json}} {{x|b64}} {{x|lower}} {{x|upper}}
+
+# ---- auth (one of) -------------------------------------------------------------
+auth:
+  type: keycloak                     # oauth2 against Keycloak
+  keycloak: {url: "https://idp.example.org/auth", realm: myrealm}
+  # type: oauth2  + token_url: https://idp.example.org/oauth/token   (any OAuth2 server)
+  client_id: my-client
+  client_secret: ${MY_SERVER_CLIENT_SECRET}   # ${VAR} comes from secrets/.env or the environment
+  grant: password                    # password (per user) | client_credentials (no users needed)
+  grant_mode: refresh                # refresh | login | mixed
+  renew: jitter                      # jitter | sync
+  scope: openid
+  # header: Authorization            # where the token goes ...
+  # format: "Bearer {{token}}"       # ... and how
+  # keep_request_auth: false         # true = keep Authorization headers from curl/Postman as they are
+  # override: false                  # true = replace Authorization even if a request sets one
+  #
+  # type: login_request              # any custom login endpoint
+  # url: "{{base_url}}/api/login"
+  # method: POST
+  # headers: {Content-Type: application/json}
+  # body: {email: "{{username}}", password: "{{password}}"}
+  # token_path: data.accessToken     # where the token is in the JSON response
+  # expires_path: data.expiresIn     # or ttl: 15m (or JWT exp is used)
+  #
+  # type: static   (token: "...", or a token per user)  | type: basic (user's username/password)
+  # type: header   (header: x-api-key, value: "${MY_API_KEY}")  | type: none
+
+# ---- users (any number) --------------------------------------------------------
+users:
+  file: secrets/my-server.users.json # JSON list, CSV (header row) or YAML; see README
+  # inline: [{name: u1, username: a@x.org, password: "${PW1}", peak_rps: 2}]
+  # generate: {count: 200, username: "loadtest{n}@x.org", password: "${LT_PW}", pad: 3}
+
+traffic:
+  rate_mode: per_user   # per_user: one stream per user at its peak_rps (exact per-user rates)
+                        # shared:   one stream for the target at peak_rps, VUs spread over all users
+                        #           (use this for hundreds/thousands of users)
+  peak_rps: 10          # target peak (per_user: shared out to users without their own peak_rps)
+  peak_vus: 10          # closed-model profiles (users-load)
+  max_vus: null         # cap on VUs for this target (null = automatic)
+  latency_budget_s: 10  # VU pool = peak_rps x this (seconds one iteration may take); sequence flows: set ~ flow time
+  pre_vus: null         # VUs started up front (null = automatic, small); set = max_vus when flows are long
+  think_time: 0         # pause after each iteration, e.g. 1s (closed model)
+
+slo: {p95_ms: 500, p99_ms: 1500, error_rate: 0.01}
+
+# ---- which tests this server gets (optional) ------------------------------------
+# Without this block the server gets the global list from config/suite.yaml.
+# suite:
+#   profiles: [smoke, load, stress]          # ONLY these (order of suite.yaml is kept)
+#   skip: [soak, breakpoint]                 # or: the global list minus these
+#   params:                                  # this server's own profile params (also for `ltk run`)
+#     stress: {levels: [0.5, 1, 2]}          #   gentler stress
+#     soak: {minutes: 30}
+# --profiles / --param on the command line still win.
+timeout: 30s
+insecure: false        # true = skip TLS verification (self-signed certs)
+preflight: {enabled: true, users: 3, all_requests: false}
+setup_logins: 50       # users logged in during setup (others log in lazily)

@@ -47,3 +47,22 @@ data/control-plane-password.json
 *.sw?
 .DS_Store
 Thumbs.db
+
+# ltk (k6 load tests)
+secrets/*
+!secrets/README.md
+.ltk-tmp/
+results/
+__pycache__/
+*.pyc
+s3_deletion.log
+
+# personal notes
+mydocunderstading/
+
+# credentials (templates *.example stay tracked)
+*.users.json
+*.users.csv
+users.json
+control-plane-password*.json
+!control-plane-password.example.json

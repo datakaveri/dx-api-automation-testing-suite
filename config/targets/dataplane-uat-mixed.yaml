@@ -1,0 +1,44 @@
+# Same API, realistic query mix: random time windows / page sizes / offsets (old QUERY_MODE=mixed).
+# Disabled by default - the entity needs data in the whole range.
+# Run it explicitly:  ./ltk run -t dataplane-uat-mixed -p smoke
+name: dataplane-uat-mixed
+description: "Temporal API on UAT with a mixed query shape"
+enabled: false
+tags: [dataplane, uat, temporal, mixed]
+base_url: https://uat.iudx.io
+
+sources:
+  - requests:
+      - name: temporal-mixed
+        method: GET
+        url: "/dataplane/ngsi-ld/v1/temporal/entities?timerel=between&timeAt={{win.start|url}}&timeproperty=observationDateTime&endTimeAt={{win.end|url}}&offset={{offset}}&limit={{limit}}&id={{id|url}}"
+        headers: {Accept: application/json}
+        expect_status: [200]
+
+generators:
+  win:                       # tags each request with its window -> latency per window in the report
+    type: time_window
+    start: "2021-03-28T21:43:44+05:30"
+    end: "2026-03-29T21:43:44+05:30"
+    tz: "+05:30"
+    windows:
+      - {span: 1h, weight: 30}
+      - {span: 1d, weight: 30}
+      - {span: 7d, weight: 20}
+      - {span: 30d, weight: 10}
+      - {span: full, weight: 10}
+  limit: {type: choice, values: {5: 40, 10: 30, 50: 20, 100: 10}}   # value: weight
+  offset: {type: choice, values: {0: 85, 5: 5, 10: 5, 50: 5}}
+  id: {type: choice, values: ["3ad5f2e3-44fd-442d-9cd1-4929a67c47d3"]}  # or file: data/ids.txt
+
+auth:
+  type: keycloak
+  keycloak: {url: "https://uat.iudx.io/auth", realm: iudx}
+  client_id: angular-client
+  client_secret: ${DATAPLANE_UAT_CLIENT_SECRET:-}
+  grant_mode: refresh
+
+users:
+  file: secrets/dataplane-uat.users.json
+
+traffic: {rate_mode: per_user, peak_rps: 15, max_vus: 30}

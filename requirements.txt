@@ -1,0 +1,2 @@
+# Python deps of ltk (k6 v1+ is installed separately; tested with k6 v2.4, Python 3.14).
+PyYAML>=6.0

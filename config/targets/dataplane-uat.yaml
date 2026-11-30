@@ -1,0 +1,33 @@
+# DX Dataplane - temporal entities API on UAT (the curl we have been testing with)
+name: dataplane-uat
+description: "GET /dataplane/ngsi-ld/v1/temporal/entities on UAT"
+enabled: true
+tags: [dataplane, uat, temporal]
+base_url: https://uat.iudx.io
+
+# Where requests come from - any mix of curl files, inline curls, Postman collections
+sources:
+  - curl_file: curls/dataplane-uat.curl
+
+auth:
+  type: keycloak                      # = oauth2 with a Keycloak token URL
+  keycloak: {url: "https://uat.iudx.io/auth", realm: iudx}
+  client_id: angular-client
+  client_secret: ${DATAPLANE_UAT_CLIENT_SECRET:-}   # angular-client is a public client: empty is fine
+  grant: password
+  grant_mode: mixed     # refresh | login | mixed (half the VUs log in on every renewal - report compares)
+  login_share: 0.5
+  renew: jitter         # jitter = spread renewals | sync = all VUs renew together (reproduce bursts)
+
+users:
+  file: secrets/dataplane-uat.users.json   # any number of users (JSON / CSV / YAML), see README
+
+traffic:
+  rate_mode: per_user   # per_user = each user its own peak_rps stream | shared = one stream for all users
+  peak_rps: 15          # used for users without peak_rps (and in shared mode); --peak overrides
+  max_vus: 30           # cap on VUs for the whole target (few VUs = few tokens; stalls drop requests instead of piling up)
+
+slo: {p95_ms: 500, p99_ms: 1500, error_rate: 0.01}
+
+# Known UAT behaviour (Nov 2026): the gateway caps ~500-550 successful req/min SHARED by all
+# users and IPs and answers 403 above it; 6-12 s stalls at >= ~8 rps a few minutes after a step.
