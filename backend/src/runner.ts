@@ -1,7 +1,7 @@
 import newman from "newman";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { flattenRequests, type Catalog } from "./catalog";
 import type { ResultsStorePort } from "./store";
@@ -100,101 +100,59 @@ export function resolveEnvRefs(
   return resolved;
 }
 
-function environmentValue(
+// Control Plane changes its consumer's real password mid-run ("Change Password 200"), so nothing
+// stored can be trusted for the next run. Before each run, give that consumer a fresh, never-used
+// password through the Keycloak admin API. Keycloak keeps a password history, hence the timestamp.
+// Reads kc_host, realm and consumer_user from the collection's environment; the admin client
+// secret is KC_ADMIN_CLIENT_SECRET (client id KC_ADMIN_CLIENT_ID, default "admin-client").
+export async function resetControlPlaneConsumerPassword(
   environment: Record<string, unknown> | undefined,
-  key: string,
-): string | undefined {
-  if (!environment || !Array.isArray(environment.values)) return undefined;
-  const entry = environment.values.find(
-    (value) => isRecord(value) && value.key === key,
-  );
-  return isRecord(entry) && typeof entry.value === "string"
-    ? entry.value
-    : undefined;
-}
-
-function setEnvironmentValue(
-  environment: Record<string, unknown> | undefined,
-  key: string,
-  value: string,
-): void {
-  if (!environment || !Array.isArray(environment.values)) return;
-  const entry = environment.values.find(
-    (candidate) => isRecord(candidate) && candidate.key === key,
-  );
-  if (isRecord(entry)) entry.value = value;
-}
-
-function passwordStatePath(collectionsDir: string): string {
-  const configuredPath = process.env.CONTROL_PLANE_PASSWORD_FILE;
-  return path.resolve(
-    configuredPath ||
-      path.join(collectionsDir, "..", "data", "control-plane-password.json"),
-  );
-}
-
-async function writeControlPlanePassword(
-  filePath: string,
-  passwords: { consumer_pass: string; new_password_value: string },
-): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(
-    temporaryPath,
-    `${JSON.stringify(passwords, null, 2)}\n`,
-    { encoding: "utf8", mode: 0o600 },
-  );
-  await rename(temporaryPath, filePath);
-}
-
-type ControlPlanePasswords = {
-  consumer_pass: string | undefined;
-  new_password_value: string | undefined;
-};
-
-async function loadControlPlanePasswords(
-  filePath: string,
-  fallback: ControlPlanePasswords,
-): Promise<ControlPlanePasswords> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await readFile(filePath, "utf8"));
-  } catch (error) {
-    if (!isRecord(error) || error.code !== "ENOENT") throw error;
-    await writeControlPlanePassword(filePath, {
-      consumer_pass: fallback.consumer_pass ?? "",
-      new_password_value: fallback.new_password_value ?? "",
-    });
-    return fallback;
-  }
-  if (
-    !isRecord(parsed) ||
-    (parsed.consumer_pass !== undefined &&
-      typeof parsed.consumer_pass !== "string") ||
-    (parsed.new_password_value !== undefined &&
-      typeof parsed.new_password_value !== "string")
-  ) {
-    throw new Error(
-      `Control Plane password file is invalid: password fields must be strings in ${filePath}.`,
-    );
-  }
-  return {
-    consumer_pass: parsed.consumer_pass || fallback.consumer_pass,
-    new_password_value: parsed.new_password_value || fallback.new_password_value,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const value = (key: string): string => {
+    const entry = Array.isArray(environment?.values)
+      ? environment.values.find((candidate) => isRecord(candidate) && candidate.key === key)
+      : undefined;
+    const found = isRecord(entry) && typeof entry.value === "string" ? entry.value.trim() : "";
+    if (!found) throw new Error(`Control Plane password reset: environment key "${key}" is empty.`);
+    return found;
   };
-}
+  const kcHost = value("kc_host").replace(/\/+$/, "");
+  const realm = encodeURIComponent(value("realm"));
+  const username = value("consumer_user");
+  const clientSecret = env.KC_ADMIN_CLIENT_SECRET;
+  if (!clientSecret)
+    throw new Error("Environment variable KC_ADMIN_CLIENT_SECRET is not set (needed to reset the Control Plane consumer password). Add it to .env.");
+  const clientId = env.KC_ADMIN_CLIENT_ID || "admin-client";
+  const call = async (step: string, url: string, init: RequestInit): Promise<Response> => {
+    const response = await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+    if (!response.ok)
+      throw new Error(`Control Plane password reset: ${step} returned ${response.status}.`);
+    return response;
+  };
 
-// Loads the rotated Control Plane passwords saved by the previous run into the environment.
-async function applyControlPlanePasswords(
-  environment: Record<string, unknown> | undefined,
-  passwordFile: string,
-  originalPasswords: ControlPlanePasswords,
-): Promise<void> {
-  const passwords = await loadControlPlanePasswords(passwordFile, originalPasswords);
-  if (passwords.consumer_pass !== undefined)
-    setEnvironmentValue(environment, "consumer_pass", passwords.consumer_pass);
-  if (passwords.new_password_value !== undefined)
-    setEnvironmentValue(environment, "new_password_value", passwords.new_password_value);
+  const tokenResponse = await call("admin token", `${kcHost}/realms/${realm}/protocol/openid-connect/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: clientId, client_secret: clientSecret }),
+  });
+  const token = ((await tokenResponse.json()) as { access_token?: string }).access_token;
+  if (!token) throw new Error("Control Plane password reset: admin token response has no access_token.");
+  const auth = { authorization: `Bearer ${token}` };
+
+  const users = (await (await call("user lookup", `${kcHost}/admin/realms/${realm}/users?exact=true&username=${encodeURIComponent(username)}`, { headers: auth })).json()) as Array<{ id?: string }>;
+  const userId = Array.isArray(users) ? users[0]?.id : undefined;
+  if (!userId) throw new Error(`Control Plane password reset: Keycloak has no user "${username}".`);
+
+  const password = `Dx@${Date.now()}`;
+  await call("reset-password", `${kcHost}/admin/realms/${realm}/users/${encodeURIComponent(userId)}/reset-password`, {
+    method: "PUT",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ type: "password", value: password, temporary: false }),
+  });
+  for (const entry of Array.isArray(environment?.values) ? environment.values : [])
+    if (isRecord(entry) && entry.key === "consumer_pass") entry.value = password;
+  return password;
 }
 
 // Newman hands back untyped postman-collection objects (summary, executions, items, requests).
@@ -1033,29 +991,6 @@ export class RunManager {
     }
   }
 
-  private async persistPassword(
-    collectionId: string,
-    file: string,
-    password: string,
-  ): Promise<void> {
-    try {
-      await writeControlPlanePassword(file, {
-        consumer_pass: password,
-        new_password_value: password,
-      });
-      this.logger.info("Persisted successful Control Plane password change", {
-        collectionId,
-        file,
-      });
-    } catch (error) {
-      this.logger.error("Could not persist updated Control Plane password", {
-        collectionId,
-        file,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
   private async execute(descriptor: CollectionDescriptor): Promise<void> {
     const startedAt = new Date();
 
@@ -1072,24 +1007,10 @@ export class RunManager {
         ...resolveEnvRefs(environment?.values),
         ...resolveEnvRefs(collection.variable),
       ];
-      const controlPlanePasswordFile =
-        descriptor.folderName === "Control Plane"
-          ? passwordStatePath(this.collectionsDir)
-          : null;
-      const originalPasswords = {
-        consumer_pass: environmentValue(environment, "consumer_pass"),
-        new_password_value: environmentValue(environment, "new_password_value"),
-      };
-      if (controlPlanePasswordFile)
-        await applyControlPlanePasswords(
-          environment,
-          controlPlanePasswordFile,
-          originalPasswords,
-        );
-      const currentPasswordBeforeRun = environmentValue(
-        environment,
-        "consumer_pass",
-      );
+      if (descriptor.folderName === "Control Plane") {
+        envSecrets.push(await resetControlPlaneConsumerPassword(environment));
+        this.logger.info("Reset the Control Plane consumer password for this run", { collectionId: descriptor.id });
+      }
       const initialSecrets = [
         ...redactableValues(environment ?? null),
         ...envSecrets,
@@ -1098,17 +1019,6 @@ export class RunManager {
       const summary = await runNewman(collection, environment, workingDir);
       const finalEnvironment = summary?.environment?.toJSON?.() ?? environment;
       const finalCollection = summary?.collection?.toJSON?.() ?? collection;
-      const finalPassword = environmentValue(finalEnvironment, "consumer_pass");
-      const finalNewPassword = environmentValue(finalEnvironment, "new_password_value");
-      const passwordChangeSucceeded = Boolean(
-        controlPlanePasswordFile &&
-          finalPassword &&
-          finalNewPassword &&
-          finalPassword === finalNewPassword &&
-          finalPassword !== currentPasswordBeforeRun,
-      );
-      if (controlPlanePasswordFile && passwordChangeSucceeded && finalPassword)
-        await this.persistPassword(descriptor.id, controlPlanePasswordFile, finalPassword);
       const secrets = [
         ...new Set([
           ...initialSecrets,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -16,7 +16,8 @@ const REQUIREMENTS = "requests==2.0\n";
 let server: Server;
 let fixture: Awaited<ReturnType<typeof collectionsDir>>;
 let catalog: Catalog;
-let dir = ""; // the collections folder; Python venvs and the password file live beside it
+let dir = ""; // the collections folder; Python venvs live beside it
+const kcResets: Array<{ auth: string; password: string }> = [];
 
 const okRequest = (extraTest: string[] = []) => ({
   name: "Ping 200",
@@ -41,7 +42,23 @@ function venvPython(root: string, id: string): string {
 }
 
 before(async () => {
-  server = createServer((_request, response) => response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}'));
+  // Also plays Keycloak for the Control Plane consumer password reset.
+  server = createServer((request, response) => {
+    const url = request.url ?? "";
+    const json = (status: number, body: unknown) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    if (url.endsWith("/protocol/openid-connect/token")) return json(200, { access_token: "kc-admin-token" });
+    if (url.includes("/admin/realms/test/users?")) return json(200, [{ id: "consumer-id" }]);
+    if (url.endsWith("/users/consumer-id/reset-password")) {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        kcResets.push({ auth: String(request.headers.authorization), password: JSON.parse(body).value });
+        response.writeHead(204).end();
+      });
+      return;
+    }
+    json(200, { ok: true });
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const folder = (name: string, postRun?: unknown, extraEnv: Array<{ key: string; value: string }> = [], extraTest: string[] = []) => ({
@@ -75,8 +92,14 @@ before(async () => {
     ] }),
     ...folder("Python Escape", { export: exportToken, python: { requirements: "../requirements.txt" }, steps: steps("never") }),
     // The request rotates the password the way the real Control Plane collection does.
-    ...folder("Control Plane", undefined, [{ key: "consumer_pass", value: "old-password" }, { key: "new_password_value", value: "new-password" }],
-      ['pm.environment.set("consumer_pass", pm.environment.get("new_password_value"));']),
+    ...folder("Control Plane", undefined, [
+      { key: "consumer_pass", value: "" }, { key: "new_password_value", value: "new-password" },
+      { key: "kc_host", value: baseUrl }, { key: "realm", value: "test" }, { key: "consumer_user", value: "consumer@example.org" },
+    ], [
+      // The consumer password the server set must be in place before the collection starts.
+      'pm.test("consumer_pass was reset", () => pm.expect(pm.environment.get("consumer_pass")).to.match(/^Dx@\\d+$/));',
+      'pm.environment.set("consumer_pass", pm.environment.get("new_password_value"));',
+    ]),
   };
   fixture = await collectionsDir(Object.fromEntries(Object.entries(files).map(([name, contents]) => [`collections/${name}`, contents])));
   dir = path.join(fixture.dir, "collections");
@@ -90,7 +113,7 @@ before(async () => {
   await writeFile(path.join(venvRoot, "python-ready", ".requirements.sha256"), `${createHash("sha256").update(REQUIREMENTS).digest("hex")}\n`);
   process.env.POST_RUN_VENV_ROOT = venvRoot;
   process.env.QA_OPTIONAL_ON = "true";
-  process.env.CONTROL_PLANE_PASSWORD_FILE = path.join(fixture.dir, "data", "control-plane-password.json");
+  process.env.KC_ADMIN_CLIENT_SECRET = "kc-admin-secret";
 
   catalog = await scanCatalog(dir);
   assert.deepEqual(catalog.skipped, []);
@@ -100,7 +123,7 @@ after(async () => {
   server.close();
   delete process.env.POST_RUN_VENV_ROOT;
   delete process.env.QA_OPTIONAL_ON;
-  delete process.env.CONTROL_PLANE_PASSWORD_FILE;
+  delete process.env.KC_ADMIN_CLIENT_SECRET;
   await fixture.cleanup();
 });
 
@@ -166,15 +189,20 @@ describe("RunManager.runAllAndWait", () => {
     assert.equal(output.args[0], TOKEN);
   });
 
-  it("saves the rotated Control Plane password for the next run", async () => {
-    const saved = JSON.parse(await readFile(process.env.CONTROL_PLANE_PASSWORD_FILE!, "utf8"));
-    assert.deepEqual(saved, { consumer_pass: "new-password", new_password_value: "new-password" });
-    assert.ok(logger.entries.some((e) => e.message === "Persisted successful Control Plane password change"));
+  it("resets the Control Plane consumer password before the run and keeps no state", async () => {
+    const controlPlane = catalog.collections.find((c) => c.folderName === "Control Plane")!;
+    assert.equal(store.get(controlPlane.id).status, "passed");
+    assert.ok(kcResets.length >= 1);
+    assert.equal(kcResets[0].auth, "Bearer kc-admin-token");
+    assert.match(kcResets[0].password, /^Dx@\d+$/);
+    assert.ok(logger.entries.some((e) => e.message === "Reset the Control Plane consumer password for this run"));
+    // The generated password never reaches the stored result.
+    assert.ok(!JSON.stringify(store.get(controlPlane.id)).includes(kcResets[0].password));
+    await assert.rejects(stat(path.join(fixture.dir, "data", "control-plane-password.json")), { code: "ENOENT" });
   });
 });
 
 describe("RunManager.startOne and friends", () => {
-  const controlPlane = () => catalog.collections.filter((c) => c.folderName === "Control Plane");
 
   it("starts one collection and reports unknown, invalid and busy ones", async () => {
     const { store } = memoryStore({ busy: { status: "running", lastRunAt: null, durationMs: null, stats: null, result: null } });
@@ -202,21 +230,19 @@ describe("RunManager.startOne and friends", () => {
     await manager.runAllAndWait([catalog.collections[0].id]);
   });
 
-  it("loads the saved Control Plane password and rejects an invalid password file", async () => {
-    const file = process.env.CONTROL_PLANE_PASSWORD_FILE!;
-    await writeFile(file, JSON.stringify({ consumer_pass: "saved-password" }));
+  it("stops Control Plane with a clear error when KC_ADMIN_CLIENT_SECRET is missing", async () => {
+    const controlPlane = catalog.collections.filter((c) => c.folderName === "Control Plane");
     const { store } = memoryStore();
-    const manager = new RunManager(dir, async () => ({ collections: controlPlane(), skipped: [] }), store, memoryLogger());
-    await manager.runAllAndWait();
-    // The saved password was used, and the rotation to new-password was saved again.
-    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { consumer_pass: "new-password", new_password_value: "new-password" });
-
-    await writeFile(file, JSON.stringify({ consumer_pass: 42 }));
     const logger = memoryLogger();
-    const broken = new RunManager(dir, async () => ({ collections: controlPlane(), skipped: [] }), store, logger);
-    await broken.runAllAndWait();
-    assert.equal(store.get(controlPlane()[0].id).status, "error");
-    assert.match(String(logger.entries.find((e) => e.message === "Collection execution failed")?.metadata?.error), /password file is invalid/);
+    const saved = process.env.KC_ADMIN_CLIENT_SECRET;
+    delete process.env.KC_ADMIN_CLIENT_SECRET;
+    try {
+      await new RunManager(dir, async () => ({ collections: controlPlane, skipped: [] }), store, logger).runAllAndWait();
+    } finally {
+      process.env.KC_ADMIN_CLIENT_SECRET = saved;
+    }
+    assert.equal(store.get(controlPlane[0].id).status, "error");
+    assert.match(String(logger.entries.find((e) => e.message === "Collection execution failed")?.metadata?.error), /KC_ADMIN_CLIENT_SECRET is not set/);
   });
 
   it("marks a collection as error when it cannot be executed", async () => {

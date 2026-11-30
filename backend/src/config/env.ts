@@ -3,7 +3,6 @@ import { z } from "zod";
 const envSchema = z
   .object({
     COLLECTIONS_DIR: z.string().min(1).default("collections"),
-    CONTROL_PLANE_PASSWORD_FILE: z.string().min(1).optional(),
     DATABASE_URL: z.url("DATABASE_URL must be a valid PostgreSQL URL.").refine(
       (value) => value.startsWith("postgres://") || value.startsWith("postgresql://"),
       "DATABASE_URL must use the postgres:// or postgresql:// protocol."
