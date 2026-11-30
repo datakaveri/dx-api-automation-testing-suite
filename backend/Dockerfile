@@ -41,7 +41,6 @@ ENV DOTENV_CONFIG_QUIET=true
 ENV PORT=4000
 ENV COLLECTIONS_DIR=/app/collections
 ENV RESULTS_FILE=/app/data/results.json
-ENV CONTROL_PLANE_PASSWORD_FILE=/app/data/control-plane-password.json
 ENV POST_RUN_VENV_ROOT=/opt/post-run-venvs
 
 EXPOSE 4000

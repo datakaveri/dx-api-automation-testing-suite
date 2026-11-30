@@ -1,13 +1,20 @@
 """
-NGSI-LD teardown - removes one exchange's resources.
+NGSI-LD teardown - removes the resources of one or more exchanges.
 
 Order:
-  1. Elasticsearch index  (documents go with it)
-  2. RabbitMQ exchange
-  3. Catalogue-created RabbitMQ user
+  1. Elasticsearch index  (documents go with it)  - per exchange
+  2. RabbitMQ exchange                            - per exchange
+  3. Catalogue-created RabbitMQ user(s)
 
 Usage:
-    python3 ngsild_delete.py [--config config.ini] [--dry-run] [--verbose]
+    python3 ngsild_delete_v1.py [--config config.ini]
+        [--exchange NAME ...] [--delete-user NAME ...]
+        [--dry-run] [--verbose]
+
+--exchange and --delete-user can be repeated. When neither is given,
+rabbitmq.exchange_name / rabbitmq.delete_user from the config are
+used (for a manual run). Blank values are ignored, so an unset
+collection variable does not delete anything.
 
 Exit codes (stable - automation can branch on these):
     0  every step succeeded, or the resources were already gone
@@ -74,10 +81,9 @@ def configure_logging(verbose):
 
 REQUIRED = {
     "kibana": ["host", "username", "password"],
-    "rabbitmq": [
-        "username", "password", "vhost",
-        "exchange_name", "mgmt_url", "delete_user"
-    ]
+    # exchange_name / delete_user are optional here: they normally come
+    # from --exchange / --delete-user (see resolve_targets)
+    "rabbitmq": ["username", "password", "vhost", "mgmt_url"]
 }
 
 
@@ -599,6 +605,97 @@ class RabbitMQ:
 # MAIN
 # ============================================================
 
+def _unique(values):
+    """Strip, drop blanks and duplicates, keep order."""
+
+    seen = []
+
+    for value in values:
+        value = (value or "").strip()
+        if value and value not in seen:
+            seen.append(value)
+
+    return seen
+
+
+def resolve_targets(args, rmq):
+    """
+    Exchanges and users to delete. Command-line values win; the
+    config's exchange_name / delete_user are the manual-run fallback.
+    """
+
+    exchanges = _unique(args.exchange or [])
+    users = _unique(args.delete_user or [])
+
+    if not args.exchange and not args.delete_user:
+        exchanges = _unique([rmq.get("exchange_name", fallback="")])
+        users = _unique([rmq.get("delete_user", fallback="")])
+
+    return exchanges, users
+
+
+def delete_exchange_resources(es, broker, exchange_name, dry_run, failures):
+    """Steps 1 and 2 for one exchange: its ES index, then the exchange."""
+
+    logger.info("-" * 60)
+    logger.info(f"STEP 1 - Elasticsearch index {es.index}")
+
+    index_exists = es.exists()
+
+    if index_exists is None:
+        failures.append(f"{exchange_name}: elasticsearch index status check")
+
+    elif index_exists:
+
+        if dry_run:
+            logger.info(f"DRY RUN - would delete index {es.index}")
+        elif es.delete():
+            if es.exists() is not False:
+                failures.append(f"{exchange_name}: elasticsearch index deletion not verified")
+        else:
+            failures.append(f"{exchange_name}: elasticsearch index deletion")
+
+    logger.info("-" * 60)
+    logger.info(f"STEP 2 - RabbitMQ exchange {exchange_name}")
+
+    exchange_exists = broker.exchange_exists(exchange_name)
+
+    if exchange_exists is None:
+        failures.append(f"{exchange_name}: rabbitmq exchange status check")
+
+    elif exchange_exists:
+
+        if dry_run:
+            logger.info(f"DRY RUN - would delete exchange {exchange_name}")
+        elif broker.delete_exchange(exchange_name):
+            if broker.exchange_exists(exchange_name) is not False:
+                failures.append(f"{exchange_name}: rabbitmq exchange deletion not verified")
+        else:
+            failures.append(f"{exchange_name}: rabbitmq exchange deletion")
+
+
+def delete_broker_user(broker, user_name, dry_run, failures):
+    """Step 3 for one catalogue-created RabbitMQ user."""
+
+    logger.info("-" * 60)
+    logger.info(f"STEP 3 - RabbitMQ user {user_name}")
+
+    user_exists = broker.user_exists(user_name)
+
+    if user_exists is None:
+        failures.append(f"{user_name}: rabbitmq user status check")
+
+    elif user_exists:
+
+        if dry_run:
+            logger.info(f"DRY RUN - would delete user {user_name}")
+        elif broker.delete_user(user_name):
+            if broker.user_exists(user_name) is not False:
+                failures.append(f"{user_name}: rabbitmq user deletion not verified")
+        else:
+            failures.append(f"{user_name}: rabbitmq user deletion")
+
+
 def main():
 
     args = parse_args()
@@ -610,11 +707,9 @@ def main():
     kibana = config["kibana"]
     rmq = config["rabbitmq"]
 
-    exchange_name = rmq["exchange_name"]
-    delete_user_name = rmq["delete_user"]
+    exchanges, users = resolve_targets(args, rmq)
 
     index_prefix = rmq.get("index_prefix", fallback=DEFAULT_INDEX_PREFIX)
-    es_index = index_prefix + exchange_name
 
     # verify accepts a bool or a CA path; getboolean would reject a path
     mgmt_verify = rmq.get("mgmt_verify", fallback="true").strip()
@@ -623,15 +718,21 @@ def main():
         mgmt_verify = mgmt_verify.lower() == "true"
 
     logger.info("=" * 60)
-    logger.info(f"NGSI-LD teardown: {exchange_name}")
+    logger.info(f"NGSI-LD teardown: {len(exchanges)} exchange(s), {len(users)} user(s)")
     logger.info("=" * 60)
 
     logger.info(f"config file         : {args.config}")
-    logger.info(f"elasticsearch index : {es_index}")
+    logger.info(f"exchanges           : {', '.join(exchanges) or '-'}")
+    logger.info(f"index prefix        : {index_prefix}")
     logger.info(f"elasticsearch user  : {kibana['username']}")
     logger.info(f"rabbitmq vhost      : {rmq['vhost']}")
     logger.info(f"management api user : {rmq['username']}")
-    logger.info(f"user to delete      : {delete_user_name}")
+    logger.info(f"users to delete     : {', '.join(users) or '-'}")
+
+    if not exchanges and not users:
+        logger.warning("Nothing to delete: no --exchange / --delete-user given "
+                       "and none set in the config.")
+        return EXIT_OK
 
     if args.dry_run:
         logger.warning("DRY RUN - nothing will be deleted")
@@ -639,21 +740,14 @@ def main():
     # --- guard ----------------------------------------------
     # Never delete the credential this script authenticates with
 
-    if rmq["username"] == delete_user_name:
+    if rmq["username"] in users:
 
         logger.error(
-            "delete_user is the same as the RabbitMQ user this script "
+            "A user to delete is the RabbitMQ user this script "
             "authenticates with. Refusing to run."
         )
 
         return EXIT_CONFIG
-
-    es = Elasticsearch(
-        kibana["host"],
-        kibana["username"],
-        kibana["password"],
-        es_index
-    )
 
     broker = RabbitMQ(
         rmq["mgmt_url"],
@@ -670,67 +764,22 @@ def main():
     if not broker.whoami():
         return EXIT_CONFIG
 
-    # === STEP 1 - Elasticsearch index ========================
-    # Deleting the index removes its documents; no separate
-    # _delete_by_query pass is needed.
+    # Steps 1-2 per exchange. Deleting the index removes its
+    # documents; no separate _delete_by_query pass is needed.
+    for exchange_name in exchanges:
 
-    logger.info("-" * 60)
-    logger.info("STEP 1 - Elasticsearch index")
+        es = Elasticsearch(
+            kibana["host"],
+            kibana["username"],
+            kibana["password"],
+            index_prefix + exchange_name
+        )
 
-    index_exists = es.exists()
+        delete_exchange_resources(es, broker, exchange_name, args.dry_run, failures)
 
-    if index_exists is None:
-        failures.append("elasticsearch index status check")
-
-    elif index_exists:
-
-        if args.dry_run:
-            logger.info(f"DRY RUN - would delete index {es_index}")
-        elif es.delete():
-            if es.exists() is not False:
-                failures.append("elasticsearch index deletion not verified")
-        else:
-            failures.append("elasticsearch index deletion")
-
-    # === STEP 2 - RabbitMQ exchange ==========================
-
-    logger.info("-" * 60)
-    logger.info("STEP 2 - RabbitMQ exchange")
-
-    exchange_exists = broker.exchange_exists(exchange_name)
-
-    if exchange_exists is None:
-        failures.append("rabbitmq exchange status check")
-
-    elif exchange_exists:
-
-        if args.dry_run:
-            logger.info(f"DRY RUN - would delete exchange {exchange_name}")
-        elif broker.delete_exchange(exchange_name):
-            if broker.exchange_exists(exchange_name) is not False:
-                failures.append("rabbitmq exchange deletion not verified")
-        else:
-            failures.append("rabbitmq exchange deletion")
-
-    # === STEP 3 - RabbitMQ user ==============================
-
-    logger.info("-" * 60)
-    logger.info("STEP 3 - RabbitMQ user")
-
-    user_exists = broker.user_exists(delete_user_name)
-
-    if user_exists is None:
-        failures.append("rabbitmq user status check")
-
-    elif user_exists:
-
-        if args.dry_run:
-            logger.info(f"DRY RUN - would delete user {delete_user_name}")
-        elif broker.delete_user(delete_user_name):
-            if broker.user_exists(delete_user_name) is not False:
-                failures.append("rabbitmq user deletion not verified")
-        else:
-            failures.append("rabbitmq user deletion")
+    # Step 3 per user
+    for user_name in users:
+        delete_broker_user(broker, user_name, args.dry_run, failures)
 
     # === RESULT ==============================================
 
@@ -764,6 +813,23 @@ def parse_args():
         "--config",
         default="config.ini",
         help="path to the INI config file (default: config.ini)"
+    )
+
+    parser.add_argument(
+        "--exchange",
+        action="append",
+        metavar="NAME",
+        help="exchange (catalogue item id) to tear down; repeatable. "
+             "Overrides rabbitmq.exchange_name"
+    )
+
+    parser.add_argument(
+        "--delete-user",
+        dest="delete_user",
+        action="append",
+        metavar="NAME",
+        help="catalogue-created RabbitMQ user to delete; repeatable. "
+             "Overrides rabbitmq.delete_user"
     )
 
     parser.add_argument(

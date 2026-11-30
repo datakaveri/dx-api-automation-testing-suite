@@ -108,7 +108,7 @@ Here is what happens step by step when someone clicks "Run" on the dashboard (or
 2. **Queueing.** The run joins a queue. Up to **10 suites run at the same time**. The same suite can't run twice at once (a second request gets "already running").
 3. **Loading the files.** The server reads the suite's collection and environment files.
 4. **Filling in secrets.** Wherever a file says `${SOMETHING}`, the server fills in the real value from the private `.env` file. If a value is missing, the run stops with a clear message instead of sending a wrong password.
-5. **Control Plane only, password memory.** One Control Plane test changes a consumer's password. The server remembers the new password in `data/control-plane-password.json`, so the next run logs in with the right one.
+5. **Control Plane only, fresh consumer password.** One Control Plane test changes a consumer's password. So nothing has to be remembered between runs, the server first uses the Keycloak admin client (`KC_ADMIN_CLIENT_SECRET`) to give that consumer a new, never-used `Dx@<timestamp>` password, and puts it in `consumer_pass` before Newman starts. The collection itself is unchanged. Any machine can run Control Plane, in any order.
 6. **Running the tests.** Newman sends every request in order and checks every answer.
 7. **Hiding secrets.** Before anything is saved, passwords, tokens and secret values are replaced with `[REDACTED]`. Login headers keep only their type (e.g. `Bearer [REDACTED]`).
 8. **Saving the result.** The pass/fail counts, each request with its answer, timings and errors go into the database. The suite is marked **passed** if every request and check passed, otherwise **failed**.
@@ -192,8 +192,6 @@ Results are stored in **PostgreSQL** in two tables:
 |---|---|
 | `collection_states` | One row per suite: its current status (idle / running / passed / failed / error), the latest result, and the **last 5 runs** of history. |
 | `app_settings` | The auto re-run settings. |
-
-The Control Plane rotated password is kept in a small file, `data/control-plane-password.json` (outside Git, and kept on the server's disk between deploys).
 
 In development, `DB_SYNC=alter` creates and updates the tables automatically. In production that setting is refused, and `DB_SYNC=none` must be used.
 
@@ -324,7 +322,7 @@ The scripts run with the **Control Plane folder as their working directory**, wh
 |---|---|
 | [`api.test.ts`](test/api.test.ts) | The HTTP API: login rules, roles, responses and errors |
 | [`runner.test.ts`](test/runner.test.ts) | A real Newman run against a local fake server; result shaping; secret redaction; `${VAR}` filling |
-| [`runManager.test.ts`](test/runManager.test.ts) | Queueing, post-run steps, Control Plane password memory |
+| [`runManager.test.ts`](test/runManager.test.ts) | Queueing, post-run steps, no Control Plane password state |
 | [`units.test.ts`](test/units.test.ts) | Settings validation, time formatting, email content, database stores, scheduler, catalog scanning |
 | [`helpers.ts`](test/helpers.ts) | Shared fakes (in-memory database, logger, sample collections) |
 
@@ -339,7 +337,6 @@ The scripts run with the **Control Plane folder as their working directory**, wh
 
 | File | Purpose |
 |---|---|
-| `control-plane-password.json` | The current Control Plane consumer password after rotation. Mounted as a volume on the server so it survives deploys. |
 | `results.json` | Left over from before the database. No longer used. |
 
 ---
@@ -426,7 +423,7 @@ All settings come from `.env` (see [`.env.example`](.env.example) for the full, 
 | `PUBLIC_API_URL` | `http://localhost:4000` | Used for report links in emails |
 | `DASHBOARD_URL` | `http://localhost:5173` | Frontend URL for the "Open QA Dashboard" link in report emails and the "Back to Dashboard" button in reports |
 | `AUTO_RERUN_ON_STARTUP` | `false` | Run everything once right after starting |
-| `CONTROL_PLANE_PASSWORD_FILE` | `data/control-plane-password.json` | Where the rotated password is kept |
+| `KC_ADMIN_CLIENT_ID` | `admin-client` | Keycloak admin client used to reset the Control Plane consumer password (with `KC_ADMIN_CLIENT_SECRET`) |
 | `POST_RUN_VENV_ROOT` | (unset) | Set in Docker to use pre-built Python environments |
 
 **Test and cleanup secrets.** Each is used by one or more suites or scripts, as grouped in `.env.example`:
@@ -522,7 +519,7 @@ flowchart LR
 | A suite doesn't appear on the dashboard | Check `GET /api/skipped`. Usually the folder doesn't have exactly one collection and one environment, or `post-run.json` is invalid. |
 | *"Collection is already running"* | Wait for the current run to finish; each suite runs once at a time. |
 | A suite stays "error" after a deploy | It was interrupted by the restart. Run it again. |
-| Control Plane logins fail after a failed run | The saved password in `data/control-plane-password.json` may be out of step with the platform. Correct it there (or delete it to fall back to `CP_CONSUMER_PASS`). |
+| Control Plane consumer logins fail (401) | Check the server log for "Control Plane password reset" errors. It needs `KC_ADMIN_CLIENT_SECRET` and an admin client allowed to manage users. Two Control Plane runs at the same time against the same Keycloak also break each other. |
 | Cleanup step failed | Check the server logs for "Post-run cleanup failed" or the step's name. Run the script by hand with `--dry-run` to see what it would do. NGSI-LD exits with code `2` for config problems. |
 | No emails arrive | `SMTP_*` not set, or no recipients. The log says "Auto re-run email not sent because SMTP or recipients are not configured". |
 | 401 / 403 from the API | 401: not logged in or token expired. 403: the user lacks the `qa_admin` role. |

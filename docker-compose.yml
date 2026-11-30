@@ -14,7 +14,6 @@ services:
       PORT: 4000
       COLLECTIONS_DIR: ${COLLECTIONS_DIR:-collections}
       RESULTS_FILE: ${RESULTS_FILE:-/app/data/results.json}
-      CONTROL_PLANE_PASSWORD_FILE: ${CONTROL_PLANE_PASSWORD_FILE:-/app/data/control-plane-password.json}
       POST_RUN_VENV_ROOT: ${POST_RUN_VENV_ROOT:-/opt/post-run-venvs}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://localhost:80,http://localhost:8080,http://127.0.0.1,http://127.0.0.1:80,http://127.0.0.1:8080,http://localhost:5173}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:4000}
