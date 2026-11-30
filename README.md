@@ -272,15 +272,7 @@ Example: `config/targets/dataplane-uat-mixed.yaml` (the old `QUERY_MODE=mixed`).
 `extract: {orderId: "$.data.id"}` (or `header:Location`) passing values to later requests and
 `stop_on_error: true` to abort a flow on the first unexpected status. The rate is then flows/second.
 
-## 10. Known behaviour of UAT (from the Nov 2026 campaign)
-
-- Latency p50 ~100–115 ms, p95 ~130–160 ms at low load (fixed query).
-- **Rate limit ~500–550 successful requests/min shared by all users and client IPs**; excess is rejected
-  with **403** (not 429). Above ~8–9 rps you measure the limiter, not the service (the report flags it).
-- 6–12 s stalls at ≥ ~8 rps, a few minutes after load reaches that level (suspected autoscaling).
-- Earlier, without the limit: ~40 rps within SLO, ~60 rps ceiling, ~2.5 min recovery after overload.
-
-## 11. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
