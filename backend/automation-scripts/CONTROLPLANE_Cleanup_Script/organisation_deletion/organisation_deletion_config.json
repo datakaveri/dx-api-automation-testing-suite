@@ -1,0 +1,45 @@
+{
+  "control_plane": {
+    "base_url": "https://v2.dev.iudx.io/controlplane",
+    "timeout_seconds": 30,
+    "verify_tls": true
+  },
+  "keycloak": {
+    "url": "https://v2.dev.iudx.io/auth",
+    "realm": "iudx-v2",
+    "user_client_id": "frontend-client",
+    "user_client_secret": "",
+    "timeout_seconds": 30,
+    "verify_tls": true,
+    "admin_client_id": "admin-client",
+    "admin_client_secret": "${ORG_DEL_KC_ADMIN_CLIENT_SECRET:-}"
+  },
+  "actor": {
+    "username": "admin.cos.iudx.v2@datakaveri.org",
+    "password": "${ORG_DEL_ACTOR_PASSWORD:-}",
+    "token": ""
+  },
+  "postgres": {
+    "host": "${PG_HOST:-}",
+    "port": 5432,
+    "database": "iudx_v2_auth",
+    "schema": "aaa",
+    "user": "${PG_USER:-}",
+    "password": "${PG_PASS:-}",
+    "sslmode": "require",
+    "connect_timeout_seconds": 10
+  },
+  "target": {
+    "org_ids": [],
+    "request_ids": []
+  },
+  "delete": {
+    "mode": "auto",
+    "verify": true,
+    "audit_rows": false,
+    "detach_keycloak_users": true
+  },
+  "logging": {
+    "level": "INFO"
+  }
+}

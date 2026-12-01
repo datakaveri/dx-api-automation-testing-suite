@@ -36,6 +36,12 @@ data/control-plane-password.json
 *cleanup_config.json
 *deletion_config.json
 !*.example
+# The Control Plane post-run configs ship with the image: the deployed build comes from git,
+# so ignoring them made every post-run cleanup fail with "config file not found". They hold
+# only ${VAR} placeholders for secrets and DB connection details; values come from .env.
+!backend/automation-scripts/CONTROLPLANE_Cleanup_Script/organisation_deletion/organisation_deletion_config.json
+!backend/automation-scripts/CONTROLPLANE_Cleanup_Script/compute_credit_cleanup/compute_credit_cleanup_config.json
+!backend/automation-scripts/CONTROLPLANE_Cleanup_Script/platform_provider_cleanup/platform_provider_cleanup_config.json
 
 # IDE & Editor files
 .vscode/
