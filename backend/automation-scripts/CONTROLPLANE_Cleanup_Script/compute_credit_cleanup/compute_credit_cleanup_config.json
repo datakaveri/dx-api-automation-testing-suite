@@ -1,0 +1,81 @@
+{
+  "control_plane": {
+    "base_url": "https://v2.dev.iudx.io/controlplane",
+    "timeout_seconds": 30,
+    "verify_tls": true
+  },
+  "keycloak": {
+    "url": "https://v2.dev.iudx.io/auth",
+    "realm": "iudx-v2",
+    "user_client_id": "frontend-client",
+    "user_client_secret": "",
+    "admin_client_id": "admin-client",
+    "admin_client_secret": "${KC_ADMIN_CLIENT_SECRET:-}",
+    "timeout_seconds": 30,
+    "verify_tls": true
+  },
+  "target": {
+    "username": "consumer.automation@datakaveri.org",
+    "password": "${CC_TARGET_PASSWORD:-}",
+    "user_id": "54cd32aa-eef8-499a-b372-606d7d1d16b7",
+    "token": "",
+    "input_file": "",
+    "require_input_file": false
+  },
+  "actors": {
+    "cos_admin": {
+      "username": "admin.cos.iudx.v2@datakaveri.org",
+      "password": "${CLEANUP_COS_ADMIN_PASSWORD:-}",
+      "token": ""
+    }
+  },
+  "clean": {
+    "zero_balance": true,
+    "credit_requests": true,
+    "compute_requests": true,
+    "compute_via_database": true,
+    "sweep_credit_rows": true,
+    "revoke_compute_role": true,
+    "compute_role_name": "compute",
+    "clear_kyc_attribute": false,
+    "kyc_attribute": "kyc_verified",
+    "delete_user": false,
+    "requested_at": "",
+    "deduct_retries": 2,
+    "list_page_start": 1,
+    "list_page_size": 50,
+    "list_max_pages": 20,
+    "verify": true
+  },
+  "postgres": {
+    "host": "${PG_HOST:-}",
+    "port": 5432,
+    "database": "iudx_v2_auth",
+    "schema": "aaa",
+    "user": "${PG_USER:-}",
+    "password": "${PG_PASS:-}",
+    "sslmode": "require",
+    "connect_timeout_seconds": 10
+  },
+  "endpoints": {
+    "kc_token": "/realms/{realm}/protocol/openid-connect/token",
+    "kc_users": "/admin/realms/{realm}/users",
+    "kc_user": "/admin/realms/{realm}/users/{user_id}",
+    "kc_realm_role": "/admin/realms/{realm}/roles/{role}",
+    "kc_role_mappings": "/admin/realms/{realm}/users/{user_id}/role-mappings/realm",
+    "cp_user_info": "/iudx/v2/auth/user",
+    "cp_own_credit_balance": "/iudx/v2/auth/user/credit/balance",
+    "cp_admin_credit_balance": "/iudx/v2/auth/admin/user/credit/balance/{user_id}",
+    "cp_admin_credit_deduct": "/iudx/v2/auth/admin/user/credit/deduct",
+    "cp_own_credit_requests": "/iudx/v2/auth/user/credit/request",
+    "cp_credit_request": "/iudx/v2/auth/user/credit/request/{req_id}",
+    "cp_own_compute_requests": "/iudx/v2/auth/user/compute/requests",
+    "cp_compute_request": "/iudx/v2/auth/user/compute/requests/{req_id}",
+    "cp_user_delete": "/iudx/v2/auth/user/delete"
+  },
+  "logging": {
+    "level": "INFO",
+    "print_responses": false,
+    "response_preview_chars": 1000
+  }
+}

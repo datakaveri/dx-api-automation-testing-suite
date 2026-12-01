@@ -134,7 +134,7 @@ They live in [`automation-scripts/`](automation-scripts/) and are listed, in ord
 
 **How the scripts get their inputs:**
 - `post-run.json` has an **`export`** list. It picks values out of the finished run (e.g. the id of the organisation request just created) and hands them to the scripts as `--request-id`, `--exchange`, etc.
-- Each script reads its own config file next to it (`*_config.json`, or `config.ini` for NGSI-LD). Those files hold `${VAR}` placeholders for passwords, which are filled from `.env`.
+- Each script reads its own config file next to it (`*_config.json`, or `config.ini` for NGSI-LD). Those files are committed and hold `${VAR}` placeholders for passwords and the Postgres host and user, which are filled from `.env`.
 
 **Useful flags when running a script by hand** (from inside its folder):
 - `--help`: shows every option.
@@ -434,7 +434,7 @@ All settings come from `.env` (see [`.env.example`](.env.example) for the full, 
 - `DP_*`: Data Plane suite (test user, its password, client secrets)
 - `FC_*`: File Connect suite (test users, their passwords)
 - `SC_*`: Sandbox Connect suite (test user, its password, tokens)
-- `PG_PASS`, `KC_ADMIN_CLIENT_SECRET`, `CLEANUP_COS_ADMIN_PASSWORD`, `ORG_DEL_*`, `CC_TARGET_PASSWORD`, `PP_CLEANUP_*`: cleanup scripts (each maps to a field in that script's `*_config.json`)
+- `PG_HOST`, `PG_USER`, `PG_PASS`, `KC_ADMIN_CLIENT_SECRET`, `CLEANUP_COS_ADMIN_PASSWORD`, `ORG_DEL_*`, `CC_TARGET_PASSWORD`, `PP_CLEANUP_*`: cleanup scripts (each maps to a field in that script's `*_config.json`)
 - `NGSILD_*`: NGSI-LD cleanup (Kibana and RabbitMQ)
 
 ---
